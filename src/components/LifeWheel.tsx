@@ -1,322 +1,330 @@
 'use client';
 
 import { useState, useCallback, useEffect } from 'react';
-
-export interface LifeScore {
-  dimension: string;
-  score: number;
-  emoji: string;
-  color: string;
-  notes?: string;
-  lastUpdated: string;
-}
-
-interface LifeWheelProps {
-  defaultScores: LifeScore[];
-}
+import {
+  Trophy, TrendingUp, Flame, Brain, Heart, Users,
+  Sparkles, DollarSign, Target, ChevronRight, History,
+  Plus
+} from 'lucide-react';
 
 const STORAGE_KEY = 'game-of-life-scores';
 const STATE_KEY = 'game-of-life-state';
+
+interface Dimension {
+  key: string;
+  label: string;
+  icon: typeof Brain;
+  color: string;
+  score: number;
+}
 
 interface GameState {
   level: number;
   xp: number;
   streak: number;
   day: number;
-  lastActivity: string;
 }
 
-function loadScores(defaults: LifeScore[]): LifeScore[] {
-  if (typeof window === 'undefined') return defaults;
+const DEFAULT_DIMENSIONS: Dimension[] = [
+  { key: 'mental', label: 'Mental', icon: Brain, color: '#8B5CF6', score: 20 },
+  { key: 'physical', label: 'Physical', icon: Flame, color: '#EF4444', score: 20 },
+  { key: 'relational', label: 'Relational', icon: Heart, color: '#EC4899', score: 20 },
+  { key: 'social', label: 'Social', icon: Users, color: '#F59E0B', score: 20 },
+  { key: 'spiritual', label: 'Spiritual', icon: Sparkles, color: '#06B6D4', score: 20 },
+  { key: 'financial', label: 'Financial', icon: DollarSign, color: '#10B981', score: 20 },
+];
+
+function loadDimensions(): Dimension[] {
+  if (typeof window === 'undefined') return DEFAULT_DIMENSIONS;
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved);
+    const s = localStorage.getItem(STORAGE_KEY);
+    if (s) return JSON.parse(s);
   } catch {}
-  return defaults;
-}
-
-function persistScores(scores: LifeScore[]) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(scores)); } catch {}
+  return DEFAULT_DIMENSIONS;
 }
 
 function loadState(): GameState {
-  if (typeof window === 'undefined') return { level: 1, xp: 250, streak: 1, day: 1, lastActivity: '' };
+  if (typeof window === 'undefined') return { level: 1, xp: 0, streak: 0, day: 1 };
   try {
-    const saved = localStorage.getItem(STATE_KEY);
-    if (saved) return JSON.parse(saved);
+    const s = localStorage.getItem(STATE_KEY);
+    if (s) return JSON.parse(s);
   } catch {}
-  return { level: 1, xp: 250, streak: 1, day: 1, lastActivity: '' };
+  return { level: 1, xp: 0, streak: 0, day: 1 };
 }
 
-function persistState(state: GameState) {
-  try { localStorage.setItem(STATE_KEY, JSON.stringify(state)); } catch {}
+function persist(dims: Dimension[], state: GameState) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(dims));
+    localStorage.setItem(STATE_KEY, JSON.stringify(state));
+  } catch {}
 }
 
-function xpForLevel(level: number): number {
-  return level * 500;
-}
-
-export function LifeWheel({ defaultScores }: LifeWheelProps) {
-  const [scores, setScores] = useState<LifeScore[]>(defaultScores);
-  const [gameState, setGameState] = useState<GameState>({ level: 1, xp: 250, streak: 1, day: 1, lastActivity: '' });
-  const [expandedDim, setExpandedDim] = useState<string | null>(null);
-  const [showLogModal, setShowLogModal] = useState(false);
+export function LifeWheel() {
+  const [dims, setDims] = useState(DEFAULT_DIMENSIONS);
+  const [state, setState] = useState<GameState>({ level: 1, xp: 0, streak: 0, day: 1 });
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [showLog, setShowLog] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setScores(loadScores(defaultScores));
-    setGameState(loadState());
+    setDims(loadDimensions());
+    setState(loadState());
     setMounted(true);
-  }, [defaultScores]);
+  }, []);
 
-  const totalScore = Math.round(scores.reduce((acc, s) => acc + s.score, 0) / scores.length);
-  const xpNeeded = xpForLevel(gameState.level);
-  const xpProgress = (gameState.xp / xpNeeded) * 100;
+  const xpForLevel = state.level * 500;
+  const xpPct = Math.min((state.xp / xpForLevel) * 100, 100);
+  const lifeScore = Math.round(dims.reduce((a, d) => a + d.score, 0) / dims.length);
 
-  const handleScoreChange = useCallback((dimension: string, newScore: number) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(newScore)));
-    setScores(prev => {
-      const updated = prev.map(s => s.dimension === dimension ? { ...s, score: clamped, lastUpdated: new Date().toISOString().split('T')[0] } : s);
-      persistScores(updated);
+  const logActivity = useCallback((key: string, points: number) => {
+    setDims(prev => {
+      const updated = prev.map(d => d.key === key ? { ...d, score: Math.min(100, d.score + points) } : d);
+      setShowLog(false);
+      setState(prev2 => {
+        let newXp = prev2.xp + 50;
+        let newLevel = prev2.level;
+        const needed = newLevel * 500;
+        if (newXp >= needed) { newXp -= needed; newLevel++; }
+        const ns = { ...prev2, xp: newXp, level: newLevel };
+        persist(updated, ns);
+        return ns;
+      });
       return updated;
     });
   }, []);
 
-  const logActivity = useCallback((dimension: string, amount: number) => {
-    handleScoreChange(dimension, (scores.find(s => s.dimension === dimension)?.score || 0) + amount);
-    setGameState(prev => {
-      const newXp = prev.xp + 50;
-      let newLevel = prev.level;
-      let remainingXp = newXp;
-      while (remainingXp >= xpForLevel(newLevel)) {
-        remainingXp -= xpForLevel(newLevel);
-        newLevel++;
-      }
-      const updated = { ...prev, xp: remainingXp, level: newLevel, day: prev.day, lastActivity: new Date().toISOString() };
-      persistState(updated);
-      return updated;
-    });
-    setShowLogModal(false);
-  }, [scores, handleScoreChange]);
+  if (!mounted) return <div className="min-h-screen" style={{ background: '#0f0f1a' }} />;
 
-  if (!mounted) return <div className="min-h-screen bg-[#0d0d1a]" />;
+  // Radar geometry
+  const cx = 150, cy = 150, maxR = 130;
+  const n = dims.length;
 
-  // Radar chart geometry
-  const cx = 150, cy = 170, maxR = 110;
-  const iconR = maxR + 40;
+  const radarPoints = dims.map((d, i) => {
+    const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
+    const r = (d.score / 100) * maxR;
+    return { x: cx + r * Math.cos(angle), y: cy + r * Math.sin(angle) };
+  });
+  const radarPath = radarPoints.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ') + ' Z';
+
+  // Icon positions (outside the chart)
+  const iconPositions = dims.map((_, i) => {
+    const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
+    const r = maxR + 25;
+    return { x: cx + r * Math.cos(angle), y: cy + r * Math.sin(angle) };
+  });
 
   return (
-    <div className="min-h-screen bg-[#0d0d1a] text-zinc-100 flex flex-col">
-      {/* Main content */}
-      <div className="flex-1 flex flex-col items-center px-6 pt-8 pb-24 max-w-lg mx-auto w-full">
-        
-        {/* Title */}
-        <h1 className="text-3xl font-black tracking-tight" style={{
-          background: 'linear-gradient(135deg, #e040fb, #ff4081)',
-          WebkitBackgroundClip: 'text',
-          WebkitTextFillColor: 'transparent',
-        }}>Level Up</h1>
-        <p className="text-sm text-zinc-500 mt-1">Day {gameState.day} · Day {gameState.day}</p>
+    <div className="min-h-screen text-white p-6 pb-24" style={{ background: '#0f0f1a' }}>
+      {/* Title */}
+      <div className="text-center mb-4">
+        <h1 className="text-3xl font-bold bg-gradient-to-r from-purple-400 via-pink-500 to-orange-400 bg-clip-text text-transparent">
+          Level Up
+        </h1>
+        <p className="text-white/50 mt-1">Day {state.day} • Day {state.day}</p>
+      </div>
 
-        {/* Stats Row */}
-        <div className="flex items-center gap-8 mt-5">
-          <div className="text-center">
-            <div className="flex items-center gap-1">
-              <span className="text-yellow-400 text-lg">👑</span>
-              <span className="text-yellow-400 font-bold text-lg">{gameState.level}</span>
-            </div>
-            <div className="text-xs text-zinc-500">Level</div>
+      {/* Stats Row */}
+      <div className="flex justify-center gap-6 mb-3">
+        <div className="text-center">
+          <div className="flex items-center gap-1 text-yellow-400">
+            <Trophy size={18} />
+            <span className="font-bold text-lg">{state.level}</span>
           </div>
-          <div className="text-center">
-            <div className="flex items-center gap-1">
-              <span className="text-pink-400 text-lg">〜</span>
-              <span className="text-pink-400 font-bold text-lg">{gameState.xp}</span>
-            </div>
-            <div className="text-xs text-zinc-500">XP</div>
-          </div>
-          <div className="text-center">
-            <div className="flex items-center gap-1">
-              <span className="text-orange-400 text-lg">🔥</span>
-              <span className="text-orange-400 font-bold text-lg">{gameState.streak}</span>
-            </div>
-            <div className="text-xs text-zinc-500">Streak</div>
-          </div>
+          <span className="text-xs text-white/50">Level</span>
         </div>
-
-        {/* XP Progress Bar */}
-        <div className="w-full mt-4 max-w-xs">
-          <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-500"
-              style={{
-                width: `${xpProgress}%`,
-                background: 'linear-gradient(90deg, #7c3aed, #e040fb, #ff4081)',
-              }}
-            />
+        <div className="text-center">
+          <div className="flex items-center gap-1 text-purple-400">
+            <TrendingUp size={18} />
+            <span className="font-bold text-lg">{state.xp}</span>
           </div>
-          <p className="text-xs text-zinc-600 text-center mt-1">{xpNeeded - gameState.xp} XP to Level {gameState.level + 1}</p>
+          <span className="text-xs text-white/50">XP</span>
         </div>
+        <div className="text-center">
+          <div className="flex items-center gap-1 text-orange-400">
+            <Flame size={18} />
+            <span className="font-bold text-lg">{state.streak}</span>
+          </div>
+          <span className="text-xs text-white/50">Streak</span>
+        </div>
+      </div>
 
-        {/* Next Mission */}
-        <button className="mt-4 px-5 py-2 bg-zinc-800/80 border border-zinc-700/50 rounded-full text-sm text-zinc-300 flex items-center gap-2 hover:bg-zinc-700/80 transition">
-          <span className="w-2 h-2 rounded-full bg-green-400" />
-          Next: Week 1 (Level 3) <span className="text-zinc-500">›</span>
-        </button>
+      {/* XP Progress */}
+      <div className="max-w-xs mx-auto mb-4">
+        <div className="h-2 bg-white/10 rounded-full overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-r from-purple-500 to-pink-500"
+            style={{ width: `${xpPct}%` }}
+          />
+        </div>
+        <p className="text-center text-xs text-white/40 mt-1">
+          {xpForLevel - state.xp} XP to Level {state.level + 1}
+        </p>
+      </div>
 
-        {/* Radar Chart */}
-        <div className="relative mt-6 w-full" style={{ maxWidth: 340 }}>
-          <svg viewBox="0 0 300 340" className="w-full">
-            {/* Background rings */}
-            {[0.2, 0.4, 0.6, 0.8, 1.0].map((pct, i) => (
-              <circle key={i} cx={cx} cy={cy} r={maxR * pct} fill="none" stroke="#1e1e3a" strokeWidth="1" />
-            ))}
-            {/* Axis lines */}
-            {scores.map((_, i) => {
-              const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
-              return (
-                <line key={i} x1={cx} y1={cy} x2={cx + maxR * Math.cos(angle)} y2={cy + maxR * Math.sin(angle)} stroke="#1e1e3a" strokeWidth="1" />
-              );
-            })}
-            {/* Score polygon */}
-            <polygon
-              points={scores.map((s, i) => {
-                const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
-                const r = (s.score / 100) * maxR;
-                return `${cx + r * Math.cos(angle)},${cy + r * Math.sin(angle)}`;
-              }).join(' ')}
-              fill="url(#radarFill)"
-              fillOpacity={0.3}
-              stroke="none"
-            />
-            {/* Score dots */}
-            {scores.map((s, i) => {
-              const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
-              const r = (s.score / 100) * maxR;
-              return (
-                <circle key={s.dimension} cx={cx + r * Math.cos(angle)} cy={cy + r * Math.sin(angle)} r="4" fill={s.color} stroke="#0d0d1a" strokeWidth="2" />
-              );
-            })}
+      {/* Next Mission */}
+      <button className="mx-auto mb-4 flex items-center gap-2 bg-white/5 hover:bg-white/10 rounded-full px-4 py-2 text-sm text-white/70 transition-all">
+        <Target size={16} className="text-purple-400" />
+        Next: Week 1 (Level 3)
+        <ChevronRight size={16} />
+      </button>
+
+      {/* Radar Chart */}
+      <div className="flex justify-center mb-4">
+        <div className="relative">
+          <svg width="300" height="300" className="drop-shadow-2xl">
             <defs>
-              <radialGradient id="radarFill" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.4" />
-                <stop offset="50%" stopColor="#e040fb" stopOpacity="0.3" />
-                <stop offset="100%" stopColor="#ff4081" stopOpacity="0.2" />
-              </radialGradient>
+              <linearGradient id="wheelGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.8} />
+                <stop offset="25%" stopColor="#EC4899" stopOpacity={0.8} />
+                <stop offset="50%" stopColor="#F59E0B" stopOpacity={0.8} />
+                <stop offset="75%" stopColor="#06B6D4" stopOpacity={0.8} />
+                <stop offset="100%" stopColor="#10B981" stopOpacity={0.8} />
+              </linearGradient>
+              <filter id="glow">
+                <feGaussianBlur stdDeviation="3" result="coloredBlur" />
+                <feMerge>
+                  <feMergeNode in="coloredBlur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
             </defs>
+
+            {/* Concentric rings */}
+            {[1, 2, 3, 4, 5].map(ring => (
+              <circle key={ring} cx={cx} cy={cy} r={maxR * ring / 5} fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="1" />
+            ))}
+
+            {/* Axis lines */}
+            {dims.map((_, i) => {
+              const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
+              return (
+                <line key={i} x1={cx} y1={cy}
+                  x2={cx + maxR * Math.cos(angle)} y2={cy + maxR * Math.sin(angle)}
+                  stroke="rgba(255,255,255,0.15)" strokeWidth="1" />
+              );
+            })}
+
+            {/* Score polygon */}
+            <path d={radarPath} fill="url(#wheelGradient)" fillOpacity={0.3}
+              stroke="url(#wheelGradient)" strokeWidth="3" filter="url(#glow)" />
+
+            {/* Score dots */}
+            {radarPoints.map((p, i) => (
+              <circle key={i} cx={p.x} cy={p.y} r="8" fill={dims[i].color}
+                stroke="white" strokeWidth="2" className="cursor-pointer" style={{ touchAction: 'none' }} />
+            ))}
           </svg>
 
-          {/* Dimension icons positioned around the chart */}
-          {scores.map((s, i) => {
-            const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
-            const posX = 50 + (iconR / maxR) * 38 * Math.cos(angle);
-            const posY = 50 + (iconR / (maxR + 20)) * 42 * Math.sin(angle);
+          {/* Dimension icons */}
+          {dims.map((d, i) => {
+            const pos = iconPositions[i];
+            const Icon = d.icon;
             return (
-              <button
-                key={s.dimension}
-                className="absolute flex flex-col items-center gap-0.5 transition-transform hover:scale-110"
+              <div key={d.key}
+                className="absolute flex flex-col items-center cursor-pointer select-none"
                 style={{
-                  left: `${posX}%`,
-                  top: `${posY}%`,
-                  transform: 'translate(-50%, -50%)',
+                  left: pos.x - 20,
+                  top: pos.y - 20,
+                  touchAction: 'none',
                 }}
-                onClick={() => setExpandedDim(expandedDim === s.dimension ? null : s.dimension)}
+                onClick={() => setExpanded(expanded === d.key ? null : d.key)}
               >
-                <div
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-lg border-2"
-                  style={{ backgroundColor: s.color + '20', borderColor: s.color }}
-                >
-                  {s.emoji}
+                <div className="w-10 h-10 rounded-full flex items-center justify-center transition-all"
+                  style={{ backgroundColor: d.color + '33' }}>
+                  <Icon size={20} style={{ color: d.color }} />
                 </div>
-                <span className="text-xs text-zinc-400 font-medium">{s.score}%</span>
-              </button>
+                <span className="text-xs text-white/70 mt-1 font-medium">{d.score}%</span>
+              </div>
             );
           })}
         </div>
+      </div>
 
-        {/* Hold hint */}
-        <p className="text-xs text-zinc-600 mt-2">Hold a category to expand it</p>
+      {/* Hint */}
+      <p className="text-center text-white/40 text-sm mb-4">Hold a category to expand it</p>
 
-        {/* Life Score */}
-        <div className="mt-4 px-6 py-3 bg-zinc-800/60 border border-zinc-700/40 rounded-xl">
-          <span className="text-sm text-zinc-400">Life Score: </span>
-          <span className="text-xl font-black text-green-400">{totalScore}%</span>
+      {/* Life Score */}
+      <div className="text-center">
+        <div className="inline-flex items-center gap-2 bg-white/10 rounded-full px-6 py-3">
+          <span className="text-white/70">Life Score:</span>
+          <span className="text-2xl font-bold bg-gradient-to-r from-green-400 to-cyan-400 bg-clip-text text-transparent">
+            {lifeScore}%
+          </span>
         </div>
+      </div>
 
-        {/* Expanded dimension */}
-        {expandedDim && (() => {
-          const s = scores.find(sc => sc.dimension === expandedDim);
-          if (!s) return null;
-          return (
-            <div className="w-full mt-4 bg-zinc-800/40 border border-zinc-700/30 rounded-2xl p-5 animate-in fade-in">
-              <div className="flex items-center gap-3 mb-3">
-                <div className="w-10 h-10 rounded-full flex items-center justify-center text-lg" style={{ backgroundColor: s.color + '20', border: `2px solid ${s.color}` }}>
-                  {s.emoji}
-                </div>
-                <div>
-                  <div className="font-semibold">{s.dimension}</div>
-                  <div className="text-xs text-zinc-500">{s.score}%</div>
-                </div>
+      {/* Expanded dimension */}
+      {expanded && (() => {
+        const d = dims.find(x => x.key === expanded);
+        if (!d) return null;
+        const Icon = d.icon;
+        return (
+          <div className="mt-4 bg-white/5 rounded-2xl p-4 max-w-xs mx-auto">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-full flex items-center justify-center" style={{ backgroundColor: d.color + '33' }}>
+                <Icon size={20} style={{ color: d.color }} />
               </div>
-              <div className="h-3 bg-zinc-800 rounded-full overflow-hidden cursor-pointer"
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  handleScoreChange(s.dimension, ((e.clientX - rect.left) / rect.width) * 100);
-                }}
-              >
-                <div className="h-full rounded-full transition-all" style={{ width: `${s.score}%`, backgroundColor: s.color }} />
-              </div>
-              <div className="flex gap-2 mt-3">
-                {[5, 10, 25].map(amt => (
-                  <button key={amt} onClick={() => logActivity(s.dimension, amt)}
-                    className="flex-1 py-2 text-xs font-medium rounded-lg border border-zinc-700/50 bg-zinc-800/50 hover:bg-zinc-700/50 transition">
-                    +{amt} XP
-                  </button>
-                ))}
+              <div>
+                <div className="font-bold">{d.label}</div>
+                <div className="text-xs text-white/50">{d.score}%</div>
               </div>
             </div>
-          );
-        })()}
-      </div>
-
-      {/* Bottom Bar */}
-      <div className="fixed bottom-0 left-0 right-0 bg-[#0d0d1a]/95 backdrop-blur-xl border-t border-zinc-800/50 px-4 py-3 flex items-center gap-3">
-        <button className="w-10 h-10 rounded-full bg-zinc-800/80 border border-zinc-700/40 flex items-center justify-center text-zinc-400 hover:text-zinc-200 transition">
-          🔄
-        </button>
-        <button className="w-10 h-10 rounded-full bg-zinc-800/80 border border-zinc-700/40 flex items-center justify-center text-zinc-400 hover:text-zinc-200 transition">
-          ⚙️
-        </button>
-        <button
-          className="flex-1 py-3 rounded-xl font-semibold text-white text-sm flex items-center justify-center gap-2"
-          style={{ background: 'linear-gradient(90deg, #e040fb, #ff4081, #ff6d00)' }}
-          onClick={() => setShowLogModal(true)}
-        >
-          + Log Activity
-        </button>
-      </div>
-
-      {/* Log Activity Modal */}
-      {showLogModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end justify-center" onClick={() => setShowLogModal(false)}>
-          <div className="bg-[#151528] border border-zinc-800/50 rounded-t-3xl w-full max-w-lg p-6 pb-8" onClick={e => e.stopPropagation()}>
-            <div className="w-10 h-1 bg-zinc-700 rounded-full mx-auto mb-5" />
-            <h3 className="text-lg font-bold mb-4">Log Activity</h3>
-            <div className="grid grid-cols-2 gap-3">
-              {scores.map(s => (
-                <button
-                  key={s.dimension}
-                  className="flex items-center gap-3 p-3 rounded-xl border border-zinc-800/50 bg-zinc-800/30 hover:bg-zinc-700/40 transition"
-                  onClick={() => logActivity(s.dimension, 10)}
-                >
-                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-base" style={{ backgroundColor: s.color + '20', border: `2px solid ${s.color}` }}>
-                    {s.emoji}
-                  </div>
-                  <div className="text-left">
-                    <div className="text-sm font-medium">{s.dimension}</div>
-                    <div className="text-xs text-zinc-500">+10 pts · +50 XP</div>
-                  </div>
+            <div className="h-2 bg-white/10 rounded-full overflow-hidden mb-3">
+              <div className="h-full rounded-full" style={{ width: `${d.score}%`, backgroundColor: d.color }} />
+            </div>
+            <div className="flex gap-2">
+              {[5, 10, 25].map(amt => (
+                <button key={amt} onClick={() => logActivity(d.key, amt)}
+                  className="flex-1 py-2 text-xs font-medium rounded-xl bg-white/10 hover:bg-white/20 transition">
+                  +{amt} pts
                 </button>
               ))}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Bottom Bar */}
+      <div className="fixed bottom-6 left-6 right-6 flex gap-3">
+        <button className="p-4 bg-white/10 rounded-2xl">
+          <History size={24} />
+        </button>
+        <button className="p-4 bg-white/10 rounded-2xl">
+          <Target size={24} />
+        </button>
+        <button
+          className="flex-1 py-4 bg-gradient-to-r from-purple-500 via-pink-500 to-orange-500 rounded-2xl font-bold text-lg shadow-lg shadow-purple-500/25 flex items-center justify-center gap-2"
+          onClick={() => setShowLog(true)}
+        >
+          <Plus size={24} />
+          Log Activity
+        </button>
+      </div>
+
+      {/* Log Modal */}
+      {showLog && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end" onClick={() => setShowLog(false)}>
+          <div className="bg-gray-900 rounded-t-3xl w-full p-6 pb-8" onClick={e => e.stopPropagation()}>
+            <div className="w-10 h-1 bg-white/20 rounded-full mx-auto mb-5" />
+            <h3 className="text-lg font-bold mb-4">Log Activity</h3>
+            <div className="grid grid-cols-2 gap-3">
+              {dims.map(d => {
+                const Icon = d.icon;
+                return (
+                  <button key={d.key}
+                    className="flex items-center gap-3 p-3 rounded-xl bg-white/5 hover:bg-white/10 transition"
+                    onClick={() => logActivity(d.key, 10)}
+                  >
+                    <div className="w-9 h-9 rounded-full flex items-center justify-center" style={{ backgroundColor: d.color + '33' }}>
+                      <Icon size={18} style={{ color: d.color }} />
+                    </div>
+                    <div className="text-left">
+                      <div className="text-sm font-medium">{d.label}</div>
+                      <div className="text-xs text-white/50">+10 pts · +50 XP</div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
