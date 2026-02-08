@@ -16,6 +16,15 @@ interface LifeWheelProps {
 }
 
 const STORAGE_KEY = 'game-of-life-scores';
+const STATE_KEY = 'game-of-life-state';
+
+interface GameState {
+  level: number;
+  xp: number;
+  streak: number;
+  day: number;
+  lastActivity: string;
+}
 
 function loadScores(defaults: LifeScore[]): LifeScore[] {
   if (typeof window === 'undefined') return defaults;
@@ -30,41 +39,39 @@ function persistScores(scores: LifeScore[]) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(scores)); } catch {}
 }
 
-function getLevel(score: number): string {
-  if (score >= 90) return 'Legendary';
-  if (score >= 75) return 'Thriving';
-  if (score >= 60) return 'Growing';
-  if (score >= 40) return 'Developing';
-  if (score >= 20) return 'Awakening';
-  return 'Starting';
+function loadState(): GameState {
+  if (typeof window === 'undefined') return { level: 1, xp: 250, streak: 1, day: 1, lastActivity: '' };
+  try {
+    const saved = localStorage.getItem(STATE_KEY);
+    if (saved) return JSON.parse(saved);
+  } catch {}
+  return { level: 1, xp: 250, streak: 1, day: 1, lastActivity: '' };
 }
 
-function getOverallTitle(score: number): string {
-  if (score >= 90) return '🏆 Living Legend';
-  if (score >= 75) return '🔥 On Fire';
-  if (score >= 60) return '🚀 Rising Up';
-  if (score >= 40) return '🌱 Growing';
-  if (score >= 20) return '🌅 Awakening';
-  return '🌑 Beginning';
+function persistState(state: GameState) {
+  try { localStorage.setItem(STATE_KEY, JSON.stringify(state)); } catch {}
+}
+
+function xpForLevel(level: number): number {
+  return level * 500;
 }
 
 export function LifeWheel({ defaultScores }: LifeWheelProps) {
   const [scores, setScores] = useState<LifeScore[]>(defaultScores);
-  const [selectedDimension, setSelectedDimension] = useState<string | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const [gameState, setGameState] = useState<GameState>({ level: 1, xp: 250, streak: 1, day: 1, lastActivity: '' });
+  const [expandedDim, setExpandedDim] = useState<string | null>(null);
+  const [showLogModal, setShowLogModal] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [notes, setNotes] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    const loaded = loadScores(defaultScores);
-    setScores(loaded);
-    const n: Record<string, string> = {};
-    loaded.forEach(s => { if (s.notes) n[s.dimension] = s.notes; });
-    setNotes(n);
+    setScores(loadScores(defaultScores));
+    setGameState(loadState());
     setMounted(true);
   }, [defaultScores]);
 
   const totalScore = Math.round(scores.reduce((acc, s) => acc + s.score, 0) / scores.length);
+  const xpNeeded = xpForLevel(gameState.level);
+  const xpProgress = (gameState.xp / xpNeeded) * 100;
 
   const handleScoreChange = useCallback((dimension: string, newScore: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(newScore)));
@@ -75,194 +82,245 @@ export function LifeWheel({ defaultScores }: LifeWheelProps) {
     });
   }, []);
 
-  const handleBarInteraction = useCallback((dimension: string, e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const pct = ((e.clientX - rect.left) / rect.width) * 100;
-    handleScoreChange(dimension, pct);
-  }, [handleScoreChange]);
-
-  const handleNoteSave = useCallback((dimension: string, text: string) => {
-    setNotes(prev => ({ ...prev, [dimension]: text }));
-    setScores(prev => {
-      const updated = prev.map(s => s.dimension === dimension ? { ...s, notes: text } : s);
-      persistScores(updated);
+  const logActivity = useCallback((dimension: string, amount: number) => {
+    handleScoreChange(dimension, (scores.find(s => s.dimension === dimension)?.score || 0) + amount);
+    setGameState(prev => {
+      const newXp = prev.xp + 50;
+      let newLevel = prev.level;
+      let remainingXp = newXp;
+      while (remainingXp >= xpForLevel(newLevel)) {
+        remainingXp -= xpForLevel(newLevel);
+        newLevel++;
+      }
+      const updated = { ...prev, xp: remainingXp, level: newLevel, day: prev.day, lastActivity: new Date().toISOString() };
+      persistState(updated);
       return updated;
     });
-  }, []);
+    setShowLogModal(false);
+  }, [scores, handleScoreChange]);
 
-  const selected = scores.find(s => s.dimension === selectedDimension);
+  if (!mounted) return <div className="min-h-screen bg-[#0d0d1a]" />;
 
-  if (!mounted) {
-    return <div className="min-h-screen bg-[#0a0a0f]" />;
-  }
+  // Radar chart geometry
+  const cx = 150, cy = 170, maxR = 110;
+  const iconR = maxR + 40;
 
   return (
-    <div className="min-h-screen bg-[#0a0a0f] text-zinc-100">
-      {/* Header */}
-      <header className="border-b border-zinc-800/50 bg-[#0a0a0f]/80 backdrop-blur-xl sticky top-0 z-10">
-        <div className="max-w-4xl mx-auto px-6 py-5 flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">🎮 Game of Life</h1>
-            <p className="text-sm text-zinc-500 mt-0.5">Fun · Freedom · Fulfillment</p>
-          </div>
-          <div className="text-right">
-            <div className="text-3xl font-black tabular-nums" style={{
-              background: 'linear-gradient(135deg, #8b5cf6, #ec4899, #f59e0b)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
-            }}>{totalScore}</div>
-            <div className="text-xs text-zinc-500">{getOverallTitle(totalScore)}</div>
-          </div>
-        </div>
-      </header>
+    <div className="min-h-screen bg-[#0d0d1a] text-zinc-100 flex flex-col">
+      {/* Main content */}
+      <div className="flex-1 flex flex-col items-center px-6 pt-8 pb-24 max-w-lg mx-auto w-full">
+        
+        {/* Title */}
+        <h1 className="text-3xl font-black tracking-tight" style={{
+          background: 'linear-gradient(135deg, #e040fb, #ff4081)',
+          WebkitBackgroundClip: 'text',
+          WebkitTextFillColor: 'transparent',
+        }}>Level Up</h1>
+        <p className="text-sm text-zinc-500 mt-1">Day {gameState.day} · Day {gameState.day}</p>
 
-      <main className="max-w-4xl mx-auto px-6 py-8 space-y-8">
-        {/* Radar / Visual Score */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Wheel visualization */}
-          <div className="bg-zinc-900/50 border border-zinc-800/50 rounded-2xl p-6 flex items-center justify-center">
-            <svg viewBox="0 0 300 300" className="w-full max-w-[280px]">
-              {[20, 40, 60, 80, 100].map(ring => (
-                <circle key={ring} cx="150" cy="150" r={ring * 1.2} fill="none" stroke="#27272a" strokeWidth="0.5" opacity={0.5} />
-              ))}
-              <polygon
-                points={scores.map((s, i) => {
-                  const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
-                  const r = (s.score / 100) * 120;
-                  return `${150 + r * Math.cos(angle)},${150 + r * Math.sin(angle)}`;
-                }).join(' ')}
-                fill="url(#wheelGrad)"
-                fillOpacity={0.25}
-                stroke="url(#wheelGrad)"
-                strokeWidth="2"
-              />
-              {scores.map((s, i) => {
-                const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
-                const r = (s.score / 100) * 120;
-                const labelR = 135;
-                return (
-                  <g key={s.dimension} className="cursor-pointer" onClick={() => setSelectedDimension(s.dimension === selectedDimension ? null : s.dimension)}>
-                    <circle cx={150 + r * Math.cos(angle)} cy={150 + r * Math.sin(angle)} r="5" fill={s.color} />
-                    <line x1="150" y1="150" x2={150 + 120 * Math.cos(angle)} y2={150 + 120 * Math.sin(angle)} stroke="#27272a" strokeWidth="0.5" />
-                    <text x={150 + labelR * Math.cos(angle)} y={150 + labelR * Math.sin(angle)} textAnchor="middle" dominantBaseline="middle" className="text-[10px] fill-zinc-400">
-                      {s.emoji} {s.dimension}
-                    </text>
-                  </g>
-                );
-              })}
-              <defs>
-                <linearGradient id="wheelGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#8b5cf6" />
-                  <stop offset="50%" stopColor="#ec4899" />
-                  <stop offset="100%" stopColor="#f59e0b" />
-                </linearGradient>
-              </defs>
-            </svg>
+        {/* Stats Row */}
+        <div className="flex items-center gap-8 mt-5">
+          <div className="text-center">
+            <div className="flex items-center gap-1">
+              <span className="text-yellow-400 text-lg">👑</span>
+              <span className="text-yellow-400 font-bold text-lg">{gameState.level}</span>
+            </div>
+            <div className="text-xs text-zinc-500">Level</div>
           </div>
-
-          {/* Stats panel */}
-          <div className="space-y-3">
-            <div className="bg-zinc-900/50 border border-zinc-800/50 rounded-2xl p-5">
-              <h3 className="text-sm font-medium text-zinc-400 mb-3">Quick Stats</h3>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-zinc-800/30 rounded-xl p-3 text-center">
-                  <div className="text-2xl font-bold text-green-400">{scores.filter(s => s.score >= 70).length}</div>
-                  <div className="text-xs text-zinc-500">Thriving</div>
-                </div>
-                <div className="bg-zinc-800/30 rounded-xl p-3 text-center">
-                  <div className="text-2xl font-bold text-yellow-400">{scores.filter(s => s.score >= 40 && s.score < 70).length}</div>
-                  <div className="text-xs text-zinc-500">Growing</div>
-                </div>
-                <div className="bg-zinc-800/30 rounded-xl p-3 text-center">
-                  <div className="text-2xl font-bold text-red-400">{scores.filter(s => s.score < 40).length}</div>
-                  <div className="text-xs text-zinc-500">Needs Love</div>
-                </div>
-                <div className="bg-zinc-800/30 rounded-xl p-3 text-center">
-                  <div className="text-2xl font-bold" style={{ background: 'linear-gradient(135deg, #8b5cf6, #ec4899)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-                    {Math.max(...scores.map(s => s.score)) - Math.min(...scores.map(s => s.score))}
-                  </div>
-                  <div className="text-xs text-zinc-500">Balance Gap</div>
-                </div>
-              </div>
+          <div className="text-center">
+            <div className="flex items-center gap-1">
+              <span className="text-pink-400 text-lg">〜</span>
+              <span className="text-pink-400 font-bold text-lg">{gameState.xp}</span>
             </div>
-            <div className="bg-zinc-900/50 border border-zinc-800/50 rounded-2xl p-5">
-              <div className="flex justify-between text-sm">
-                <div>
-                  <span className="text-zinc-500">Strongest: </span>
-                  <span className="text-green-400">
-                    {(() => { const s = [...scores].sort((a, b) => b.score - a.score)[0]; return `${s.emoji} ${s.dimension} (${s.score})`; })()}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-zinc-500">Focus: </span>
-                  <span className="text-amber-400">
-                    {(() => { const s = [...scores].sort((a, b) => a.score - b.score)[0]; return `${s.emoji} ${s.dimension} (${s.score})`; })()}
-                  </span>
-                </div>
-              </div>
+            <div className="text-xs text-zinc-500">XP</div>
+          </div>
+          <div className="text-center">
+            <div className="flex items-center gap-1">
+              <span className="text-orange-400 text-lg">🔥</span>
+              <span className="text-orange-400 font-bold text-lg">{gameState.streak}</span>
             </div>
+            <div className="text-xs text-zinc-500">Streak</div>
           </div>
         </div>
 
-        {/* Score Bars */}
-        <div className="bg-zinc-900/50 border border-zinc-800/50 rounded-2xl p-6">
-          <div className="flex items-center justify-between mb-5">
-            <h2 className="text-lg font-semibold">7 Dimensions</h2>
-            <span className="text-xs text-zinc-600">Click or drag bars to adjust</span>
+        {/* XP Progress Bar */}
+        <div className="w-full mt-4 max-w-xs">
+          <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-500"
+              style={{
+                width: `${xpProgress}%`,
+                background: 'linear-gradient(90deg, #7c3aed, #e040fb, #ff4081)',
+              }}
+            />
           </div>
-          <div className="space-y-4">
-            {scores.map((score) => (
-              <div
-                key={score.dimension}
-                className={`group cursor-pointer rounded-xl p-3 -mx-3 transition-all ${selectedDimension === score.dimension ? 'bg-zinc-800/50' : 'hover:bg-zinc-800/30'}`}
-                onClick={() => setSelectedDimension(score.dimension === selectedDimension ? null : score.dimension)}
-              >
-                <div className="flex items-center gap-3 mb-2">
-                  <span className="text-lg transition-transform group-hover:scale-110">{score.emoji}</span>
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-zinc-200">{score.dimension}</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-zinc-600">{getLevel(score.score)}</span>
-                        <span className="text-sm font-bold tabular-nums w-8 text-right" style={{ color: score.color }}>{score.score}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div
-                  className="h-3 bg-zinc-800 rounded-full overflow-hidden cursor-pointer relative"
-                  onClick={(e) => { e.stopPropagation(); handleBarInteraction(score.dimension, e); }}
-                  onMouseDown={(e) => { e.stopPropagation(); setIsDragging(true); }}
-                  onMouseUp={() => setIsDragging(false)}
-                  onMouseLeave={() => setIsDragging(false)}
-                  onMouseMove={(e) => { if (isDragging) handleBarInteraction(score.dimension, e); }}
-                >
-                  <div className="h-full rounded-full transition-all duration-200" style={{ width: `${score.score}%`, backgroundColor: score.color }} />
-                </div>
-                {selectedDimension === score.dimension && (
-                  <div className="mt-3 pt-3 border-t border-zinc-800/50">
-                    <textarea
-                      className="w-full bg-zinc-800/50 border border-zinc-700/50 rounded-lg p-3 text-sm text-zinc-300 placeholder-zinc-600 resize-none focus:outline-none focus:border-zinc-600 transition"
-                      placeholder={`Notes on your ${score.dimension.toLowerCase()} journey...`}
-                      rows={2}
-                      value={notes[score.dimension] || ''}
-                      onChange={(e) => setNotes(prev => ({ ...prev, [score.dimension]: e.target.value }))}
-                      onBlur={(e) => handleNoteSave(score.dimension, e.target.value)}
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                    <div className="text-xs text-zinc-600 mt-1">Last updated: {score.lastUpdated}</div>
-                  </div>
-                )}
-              </div>
+          <p className="text-xs text-zinc-600 text-center mt-1">{xpNeeded - gameState.xp} XP to Level {gameState.level + 1}</p>
+        </div>
+
+        {/* Next Mission */}
+        <button className="mt-4 px-5 py-2 bg-zinc-800/80 border border-zinc-700/50 rounded-full text-sm text-zinc-300 flex items-center gap-2 hover:bg-zinc-700/80 transition">
+          <span className="w-2 h-2 rounded-full bg-green-400" />
+          Next: Week 1 (Level 3) <span className="text-zinc-500">›</span>
+        </button>
+
+        {/* Radar Chart */}
+        <div className="relative mt-6 w-full" style={{ maxWidth: 340 }}>
+          <svg viewBox="0 0 300 340" className="w-full">
+            {/* Background rings */}
+            {[0.2, 0.4, 0.6, 0.8, 1.0].map((pct, i) => (
+              <circle key={i} cx={cx} cy={cy} r={maxR * pct} fill="none" stroke="#1e1e3a" strokeWidth="1" />
             ))}
-          </div>
+            {/* Axis lines */}
+            {scores.map((_, i) => {
+              const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
+              return (
+                <line key={i} x1={cx} y1={cy} x2={cx + maxR * Math.cos(angle)} y2={cy + maxR * Math.sin(angle)} stroke="#1e1e3a" strokeWidth="1" />
+              );
+            })}
+            {/* Score polygon */}
+            <polygon
+              points={scores.map((s, i) => {
+                const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
+                const r = (s.score / 100) * maxR;
+                return `${cx + r * Math.cos(angle)},${cy + r * Math.sin(angle)}`;
+              }).join(' ')}
+              fill="url(#radarFill)"
+              fillOpacity={0.3}
+              stroke="none"
+            />
+            {/* Score dots */}
+            {scores.map((s, i) => {
+              const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
+              const r = (s.score / 100) * maxR;
+              return (
+                <circle key={s.dimension} cx={cx + r * Math.cos(angle)} cy={cy + r * Math.sin(angle)} r="4" fill={s.color} stroke="#0d0d1a" strokeWidth="2" />
+              );
+            })}
+            <defs>
+              <radialGradient id="radarFill" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.4" />
+                <stop offset="50%" stopColor="#e040fb" stopOpacity="0.3" />
+                <stop offset="100%" stopColor="#ff4081" stopOpacity="0.2" />
+              </radialGradient>
+            </defs>
+          </svg>
+
+          {/* Dimension icons positioned around the chart */}
+          {scores.map((s, i) => {
+            const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
+            const posX = 50 + (iconR / maxR) * 38 * Math.cos(angle);
+            const posY = 50 + (iconR / (maxR + 20)) * 42 * Math.sin(angle);
+            return (
+              <button
+                key={s.dimension}
+                className="absolute flex flex-col items-center gap-0.5 transition-transform hover:scale-110"
+                style={{
+                  left: `${posX}%`,
+                  top: `${posY}%`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                onClick={() => setExpandedDim(expandedDim === s.dimension ? null : s.dimension)}
+              >
+                <div
+                  className="w-10 h-10 rounded-full flex items-center justify-center text-lg border-2"
+                  style={{ backgroundColor: s.color + '20', borderColor: s.color }}
+                >
+                  {s.emoji}
+                </div>
+                <span className="text-xs text-zinc-400 font-medium">{s.score}%</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="text-center py-6">
-          <p className="text-xs text-zinc-700">Game of Life — 7 Dimensions of Personal Evolution</p>
-          <p className="text-xs text-zinc-800 mt-1">Fun · Freedom · Fulfillment</p>
+        {/* Hold hint */}
+        <p className="text-xs text-zinc-600 mt-2">Hold a category to expand it</p>
+
+        {/* Life Score */}
+        <div className="mt-4 px-6 py-3 bg-zinc-800/60 border border-zinc-700/40 rounded-xl">
+          <span className="text-sm text-zinc-400">Life Score: </span>
+          <span className="text-xl font-black text-green-400">{totalScore}%</span>
         </div>
-      </main>
+
+        {/* Expanded dimension */}
+        {expandedDim && (() => {
+          const s = scores.find(sc => sc.dimension === expandedDim);
+          if (!s) return null;
+          return (
+            <div className="w-full mt-4 bg-zinc-800/40 border border-zinc-700/30 rounded-2xl p-5 animate-in fade-in">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="w-10 h-10 rounded-full flex items-center justify-center text-lg" style={{ backgroundColor: s.color + '20', border: `2px solid ${s.color}` }}>
+                  {s.emoji}
+                </div>
+                <div>
+                  <div className="font-semibold">{s.dimension}</div>
+                  <div className="text-xs text-zinc-500">{s.score}%</div>
+                </div>
+              </div>
+              <div className="h-3 bg-zinc-800 rounded-full overflow-hidden cursor-pointer"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  handleScoreChange(s.dimension, ((e.clientX - rect.left) / rect.width) * 100);
+                }}
+              >
+                <div className="h-full rounded-full transition-all" style={{ width: `${s.score}%`, backgroundColor: s.color }} />
+              </div>
+              <div className="flex gap-2 mt-3">
+                {[5, 10, 25].map(amt => (
+                  <button key={amt} onClick={() => logActivity(s.dimension, amt)}
+                    className="flex-1 py-2 text-xs font-medium rounded-lg border border-zinc-700/50 bg-zinc-800/50 hover:bg-zinc-700/50 transition">
+                    +{amt} XP
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+
+      {/* Bottom Bar */}
+      <div className="fixed bottom-0 left-0 right-0 bg-[#0d0d1a]/95 backdrop-blur-xl border-t border-zinc-800/50 px-4 py-3 flex items-center gap-3">
+        <button className="w-10 h-10 rounded-full bg-zinc-800/80 border border-zinc-700/40 flex items-center justify-center text-zinc-400 hover:text-zinc-200 transition">
+          🔄
+        </button>
+        <button className="w-10 h-10 rounded-full bg-zinc-800/80 border border-zinc-700/40 flex items-center justify-center text-zinc-400 hover:text-zinc-200 transition">
+          ⚙️
+        </button>
+        <button
+          className="flex-1 py-3 rounded-xl font-semibold text-white text-sm flex items-center justify-center gap-2"
+          style={{ background: 'linear-gradient(90deg, #e040fb, #ff4081, #ff6d00)' }}
+          onClick={() => setShowLogModal(true)}
+        >
+          + Log Activity
+        </button>
+      </div>
+
+      {/* Log Activity Modal */}
+      {showLogModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end justify-center" onClick={() => setShowLogModal(false)}>
+          <div className="bg-[#151528] border border-zinc-800/50 rounded-t-3xl w-full max-w-lg p-6 pb-8" onClick={e => e.stopPropagation()}>
+            <div className="w-10 h-1 bg-zinc-700 rounded-full mx-auto mb-5" />
+            <h3 className="text-lg font-bold mb-4">Log Activity</h3>
+            <div className="grid grid-cols-2 gap-3">
+              {scores.map(s => (
+                <button
+                  key={s.dimension}
+                  className="flex items-center gap-3 p-3 rounded-xl border border-zinc-800/50 bg-zinc-800/30 hover:bg-zinc-700/40 transition"
+                  onClick={() => logActivity(s.dimension, 10)}
+                >
+                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-base" style={{ backgroundColor: s.color + '20', border: `2px solid ${s.color}` }}>
+                    {s.emoji}
+                  </div>
+                  <div className="text-left">
+                    <div className="text-sm font-medium">{s.dimension}</div>
+                    <div className="text-xs text-zinc-500">+10 pts · +50 XP</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
