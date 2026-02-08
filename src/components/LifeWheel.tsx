@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 
 export interface LifeScore {
   dimension: string;
@@ -12,7 +12,22 @@ export interface LifeScore {
 }
 
 interface LifeWheelProps {
-  scores: LifeScore[];
+  defaultScores: LifeScore[];
+}
+
+const STORAGE_KEY = 'game-of-life-scores';
+
+function loadScores(defaults: LifeScore[]): LifeScore[] {
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) return JSON.parse(saved);
+  } catch {}
+  return defaults;
+}
+
+function persistScores(scores: LifeScore[]) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(scores)); } catch {}
 }
 
 function getLevel(score: number): string {
@@ -33,28 +48,31 @@ function getOverallTitle(score: number): string {
   return '🌑 Beginning';
 }
 
-export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
-  const [scores, setScores] = useState<LifeScore[]>(initialScores);
+export function LifeWheel({ defaultScores }: LifeWheelProps) {
+  const [scores, setScores] = useState<LifeScore[]>(defaultScores);
   const [selectedDimension, setSelectedDimension] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [notes, setNotes] = useState<Record<string, string>>(() => {
+  const [mounted, setMounted] = useState(false);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const loaded = loadScores(defaultScores);
+    setScores(loaded);
     const n: Record<string, string> = {};
-    initialScores.forEach(s => { if (s.notes) n[s.dimension] = s.notes; });
-    return n;
-  });
+    loaded.forEach(s => { if (s.notes) n[s.dimension] = s.notes; });
+    setNotes(n);
+    setMounted(true);
+  }, [defaultScores]);
 
   const totalScore = Math.round(scores.reduce((acc, s) => acc + s.score, 0) / scores.length);
 
-  const handleScoreChange = useCallback(async (dimension: string, newScore: number) => {
+  const handleScoreChange = useCallback((dimension: string, newScore: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(newScore)));
-    setScores(prev => prev.map(s => s.dimension === dimension ? { ...s, score: clamped } : s));
-    try {
-      await fetch('/api/life-scores', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dimension, score: clamped }),
-      });
-    } catch (e) { console.error('Failed to update:', e); }
+    setScores(prev => {
+      const updated = prev.map(s => s.dimension === dimension ? { ...s, score: clamped, lastUpdated: new Date().toISOString().split('T')[0] } : s);
+      persistScores(updated);
+      return updated;
+    });
   }, []);
 
   const handleBarInteraction = useCallback((dimension: string, e: React.MouseEvent<HTMLDivElement>) => {
@@ -63,18 +81,20 @@ export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
     handleScoreChange(dimension, pct);
   }, [handleScoreChange]);
 
-  const handleNoteSave = useCallback(async (dimension: string, text: string) => {
+  const handleNoteSave = useCallback((dimension: string, text: string) => {
     setNotes(prev => ({ ...prev, [dimension]: text }));
-    try {
-      await fetch('/api/life-scores', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dimension, notes: text }),
-      });
-    } catch (e) { console.error('Failed to save notes:', e); }
+    setScores(prev => {
+      const updated = prev.map(s => s.dimension === dimension ? { ...s, notes: text } : s);
+      persistScores(updated);
+      return updated;
+    });
   }, []);
 
   const selected = scores.find(s => s.dimension === selectedDimension);
+
+  if (!mounted) {
+    return <div className="min-h-screen bg-[#0a0a0f]" />;
+  }
 
   return (
     <div className="min-h-screen bg-[#0a0a0f] text-zinc-100">
@@ -82,14 +102,12 @@ export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
       <header className="border-b border-zinc-800/50 bg-[#0a0a0f]/80 backdrop-blur-xl sticky top-0 z-10">
         <div className="max-w-4xl mx-auto px-6 py-5 flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">
-              🎮 Game of Life
-            </h1>
+            <h1 className="text-2xl font-bold tracking-tight">🎮 Game of Life</h1>
             <p className="text-sm text-zinc-500 mt-0.5">Fun · Freedom · Fulfillment</p>
           </div>
           <div className="text-right">
             <div className="text-3xl font-black tabular-nums" style={{
-              background: `linear-gradient(135deg, #8b5cf6, #ec4899, #f59e0b)`,
+              background: 'linear-gradient(135deg, #8b5cf6, #ec4899, #f59e0b)',
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
             }}>{totalScore}</div>
@@ -104,11 +122,9 @@ export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
           {/* Wheel visualization */}
           <div className="bg-zinc-900/50 border border-zinc-800/50 rounded-2xl p-6 flex items-center justify-center">
             <svg viewBox="0 0 300 300" className="w-full max-w-[280px]">
-              {/* Background rings */}
               {[20, 40, 60, 80, 100].map(ring => (
                 <circle key={ring} cx="150" cy="150" r={ring * 1.2} fill="none" stroke="#27272a" strokeWidth="0.5" opacity={0.5} />
               ))}
-              {/* Score polygon */}
               <polygon
                 points={scores.map((s, i) => {
                   const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
@@ -120,7 +136,6 @@ export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
                 stroke="url(#wheelGrad)"
                 strokeWidth="2"
               />
-              {/* Dimension dots + labels */}
               {scores.map((s, i) => {
                 const angle = (Math.PI * 2 * i) / scores.length - Math.PI / 2;
                 const r = (s.score / 100) * 120;
@@ -129,13 +144,7 @@ export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
                   <g key={s.dimension} className="cursor-pointer" onClick={() => setSelectedDimension(s.dimension === selectedDimension ? null : s.dimension)}>
                     <circle cx={150 + r * Math.cos(angle)} cy={150 + r * Math.sin(angle)} r="5" fill={s.color} />
                     <line x1="150" y1="150" x2={150 + 120 * Math.cos(angle)} y2={150 + 120 * Math.sin(angle)} stroke="#27272a" strokeWidth="0.5" />
-                    <text
-                      x={150 + labelR * Math.cos(angle)}
-                      y={150 + labelR * Math.sin(angle)}
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                      className="text-[10px] fill-zinc-400"
-                    >
+                    <text x={150 + labelR * Math.cos(angle)} y={150 + labelR * Math.sin(angle)} textAnchor="middle" dominantBaseline="middle" className="text-[10px] fill-zinc-400">
                       {s.emoji} {s.dimension}
                     </text>
                   </g>
@@ -157,37 +166,25 @@ export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
               <h3 className="text-sm font-medium text-zinc-400 mb-3">Quick Stats</h3>
               <div className="grid grid-cols-2 gap-3">
                 <div className="bg-zinc-800/30 rounded-xl p-3 text-center">
-                  <div className="text-2xl font-bold text-green-400">
-                    {scores.filter(s => s.score >= 70).length}
-                  </div>
+                  <div className="text-2xl font-bold text-green-400">{scores.filter(s => s.score >= 70).length}</div>
                   <div className="text-xs text-zinc-500">Thriving</div>
                 </div>
                 <div className="bg-zinc-800/30 rounded-xl p-3 text-center">
-                  <div className="text-2xl font-bold text-yellow-400">
-                    {scores.filter(s => s.score >= 40 && s.score < 70).length}
-                  </div>
+                  <div className="text-2xl font-bold text-yellow-400">{scores.filter(s => s.score >= 40 && s.score < 70).length}</div>
                   <div className="text-xs text-zinc-500">Growing</div>
                 </div>
                 <div className="bg-zinc-800/30 rounded-xl p-3 text-center">
-                  <div className="text-2xl font-bold text-red-400">
-                    {scores.filter(s => s.score < 40).length}
-                  </div>
+                  <div className="text-2xl font-bold text-red-400">{scores.filter(s => s.score < 40).length}</div>
                   <div className="text-xs text-zinc-500">Needs Love</div>
                 </div>
                 <div className="bg-zinc-800/30 rounded-xl p-3 text-center">
-                  <div className="text-2xl font-bold" style={{
-                    background: 'linear-gradient(135deg, #8b5cf6, #ec4899)',
-                    WebkitBackgroundClip: 'text',
-                    WebkitTextFillColor: 'transparent',
-                  }}>
+                  <div className="text-2xl font-bold" style={{ background: 'linear-gradient(135deg, #8b5cf6, #ec4899)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
                     {Math.max(...scores.map(s => s.score)) - Math.min(...scores.map(s => s.score))}
                   </div>
                   <div className="text-xs text-zinc-500">Balance Gap</div>
                 </div>
               </div>
             </div>
-
-            {/* Strongest / Weakest */}
             <div className="bg-zinc-900/50 border border-zinc-800/50 rounded-2xl p-5">
               <div className="flex justify-between text-sm">
                 <div>
@@ -217,9 +214,7 @@ export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
             {scores.map((score) => (
               <div
                 key={score.dimension}
-                className={`group cursor-pointer rounded-xl p-3 -mx-3 transition-all ${
-                  selectedDimension === score.dimension ? 'bg-zinc-800/50' : 'hover:bg-zinc-800/30'
-                }`}
+                className={`group cursor-pointer rounded-xl p-3 -mx-3 transition-all ${selectedDimension === score.dimension ? 'bg-zinc-800/50' : 'hover:bg-zinc-800/30'}`}
                 onClick={() => setSelectedDimension(score.dimension === selectedDimension ? null : score.dimension)}
               >
                 <div className="flex items-center gap-3 mb-2">
@@ -242,13 +237,8 @@ export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
                   onMouseLeave={() => setIsDragging(false)}
                   onMouseMove={(e) => { if (isDragging) handleBarInteraction(score.dimension, e); }}
                 >
-                  <div
-                    className="h-full rounded-full transition-all duration-200"
-                    style={{ width: `${score.score}%`, backgroundColor: score.color }}
-                  />
+                  <div className="h-full rounded-full transition-all duration-200" style={{ width: `${score.score}%`, backgroundColor: score.color }} />
                 </div>
-
-                {/* Expanded notes */}
                 {selectedDimension === score.dimension && (
                   <div className="mt-3 pt-3 border-t border-zinc-800/50">
                     <textarea
@@ -268,14 +258,9 @@ export function LifeWheel({ scores: initialScores }: LifeWheelProps) {
           </div>
         </div>
 
-        {/* Footer */}
         <div className="text-center py-6">
-          <p className="text-xs text-zinc-700">
-            Game of Life — 7 Dimensions of Personal Evolution
-          </p>
-          <p className="text-xs text-zinc-800 mt-1">
-            Fun · Freedom · Fulfillment
-          </p>
+          <p className="text-xs text-zinc-700">Game of Life — 7 Dimensions of Personal Evolution</p>
+          <p className="text-xs text-zinc-800 mt-1">Fun · Freedom · Fulfillment</p>
         </div>
       </main>
     </div>
